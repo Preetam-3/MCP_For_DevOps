@@ -36,6 +36,8 @@ export function formatError(err) {
   } else if (code === 400) {
     text = `Kubernetes rejected the request (400 ${status?.reason || "BadRequest"}): ${detail || "bad request"}.`;
     if (/previous terminated container/i.test(detail)) text += " There is no earlier run to read; use the current logs and the pod events instead.";
+  } else if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+    text = "Kubernetes request timed out or was cancelled. Retry if the cluster API is healthy.";
   } else if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|certificate|x509|self.signed/i.test(`${msg} ${err?.code ?? ""} ${err?.cause?.code ?? ""}`)) {
     const cause = err?.cause?.code || err?.cause?.errors?.[0]?.code || String(err?.cause?.message ?? "").split("\n")[0];
     const why = [msg.split("\n")[0], cause].filter(Boolean).join(": ");

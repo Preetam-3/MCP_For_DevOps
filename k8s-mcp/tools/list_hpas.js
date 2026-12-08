@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { KubeConfig, AutoscalingV2Api } from "@kubernetes/client-node";
-import { checkNamespace } from "../lib/kube.js";
+import { AutoscalingV2Api } from "@kubernetes/client-node";
+import { checkNamespace, listPages, makeApiClient } from "../lib/kube.js";
 import { capText } from "../lib/limits.js";
 
 export const config = {
@@ -11,10 +11,9 @@ export const config = {
 
 export async function handler({ namespace }) {
   checkNamespace(namespace);
-  const kc = new KubeConfig(); kc.loadFromDefault();
-  const autoscale = kc.makeApiClient(AutoscalingV2Api);
+  const autoscale = makeApiClient(AutoscalingV2Api);
   try {
-    const res = await autoscale.listNamespacedHorizontalPodAutoscaler({ namespace });
+    const res = await listPages(page => autoscale.listNamespacedHorizontalPodAutoscaler({ namespace, ...page }));
     const items = res.items.map(h => ({ name: h.metadata?.name, current: h.status?.currentMetrics?.map(m => `${m.type}=${m.resource?.current?.averageValue}`), target: h.spec?.minReplicas, max: h.spec?.maxReplicas }));
     return { content: [{ type: "text", text: capText(JSON.stringify(items, null, 2)) }] };
   } catch (e) {

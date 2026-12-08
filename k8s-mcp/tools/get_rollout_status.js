@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { KubeConfig, AppsV1Api } from "@kubernetes/client-node";
-import { checkNamespace } from "../lib/kube.js";
+import { AppsV1Api } from "@kubernetes/client-node";
+import { checkNamespace, makeApiClient } from "../lib/kube.js";
 import { capText } from "../lib/limits.js";
 
 export const config = {
@@ -11,8 +11,8 @@ export const config = {
 
 export async function handler({ namespace, name }) {
   checkNamespace(namespace);
-  const kc = new KubeConfig(); kc.loadFromDefault();
-  const apps = kc.makeApiClient(AppsV1Api);
-  const status = await apps.readNamespacedDeploymentStatus({ namespace, name });
+  const apps = makeApiClient(AppsV1Api);
+  const deployment = await apps.readNamespacedDeployment({ namespace, name });
+  const status = { generation: deployment.metadata?.generation, ...deployment.status };
   return { content: [{ type: "text", text: capText(JSON.stringify(status, null, 2)) }] };
 }

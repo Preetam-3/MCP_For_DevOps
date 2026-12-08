@@ -1,6 +1,5 @@
 // The server must use the scoped read-only credential, never the user's default admin kubeconfig.
-import { existsSync } from "node:fs";
-import { delimiter } from "node:path";
+import { accessSync, constants, statSync } from "node:fs";
 
 export const ALLOW_DEFAULT_ENV = "K8S_READONLY_ALLOW_DEFAULT_KUBECONFIG";
 
@@ -17,8 +16,16 @@ export function credentialProblem(env = process.env) {
   );
 }
 
-export function credentialWarning(env = process.env) {
-  const first = (env.KUBECONFIG || "").split(delimiter)[0];
-  if (first && !existsSync(first)) return `warning: KUBECONFIG file not found: ${first}`;
-  return null;
+export function credentialFileProblem(env = process.env) {
+  const path = env.KUBECONFIG;
+  if (!path?.trim()) return null;
+  try {
+    if (statSync(path).isFile()) {
+      accessSync(path, constants.R_OK);
+      return null;
+    }
+  } catch {
+    // Emit a single startup error for a missing or inaccessible credential file.
+  }
+  return "KUBECONFIG must point to one readable file.";
 }

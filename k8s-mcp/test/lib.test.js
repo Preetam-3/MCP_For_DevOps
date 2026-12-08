@@ -10,7 +10,7 @@ const { isSupportedNode } = await import("../lib/node-version.js");
 const { credentialProblem } = await import("../lib/credential.js");
 const { formatError } = await import("../lib/errors.js");
 const { podStatus, readyCount, pickContainer } = await import("../lib/pod-status.js");
-const { sanitizeObject, redactStructured } = await import("../lib/redact.js");
+const { redactStructured } = await import("../lib/redact.js");
 
 test("redact: removes JWTs and bearer tokens", () => {
   const jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl";
@@ -120,19 +120,20 @@ test("pickContainer: prefers the restarting container over a service-mesh sideca
   assert.equal(pickContainer(pod), "app");
 });
 
-test("sanitizeObject: masks secret-looking env values, keeps harmless ones, drops noise", () => {
-  const pod = { metadata: { name: "a-very-long-pod-name-that-is-over-thirty-two-characters", managedFields: [{ big: "noise" }], annotations: { "kubectl.kubernetes.io/last-applied-configuration": '{"env":[{"name":"DB_PASSWORD","value":"hunter2"}]}' } },
-    spec: { containers: [{ name: "c", env: [{ name: "DB_PASSWORD", value: "hunter2" }, { name: "API_TOKEN", value: "abc123" }, { name: "LOG_LEVEL", value: "debug" }, { name: "FROM_SECRET", valueFrom: { secretKeyRef: { name: "s", key: "k" } } }] }] } };
-  const out = JSON.stringify(sanitizeObject(pod));
-  assert.ok(!out.includes("hunter2") && !out.includes("abc123"));
-  assert.ok(!out.includes("managedFields") && !out.includes("noise"));
-  assert.ok(out.includes('"LOG_LEVEL"') && out.includes('"debug"'));
-  assert.ok(out.includes("a-very-long-pod-name-that-is-over-thirty-two-characters"), "long resource names must survive");
-  assert.ok(out.includes("secretKeyRef"), "references to Secrets are kept (names only, no values)");
+test("redactStructured removes URI credentials and flag values", () => {
+  const output = redactStructured('postgres://app:hunter2@example.test/db --token "synthetic token"');
+  assert.equal(output, "postgres://***REDACTED***@example.test/db --token ***REDACTED***");
 });
 
 test("redactStructured: masks secrets but never long resource names or UIDs", () => {
   const uid = "8d6f1c1e-4b7a-4d3a-9f1e-0123456789ab";
   assert.equal(redactStructured(`uid ${uid}`), `uid ${uid}`);
   assert.equal(redactStructured("password=hunter2"), "password=***REDACTED***");
+});
+
+test("capText enforces the byte budget without splitting a UTF-8 character", () => {
+  const output = capText("🍀界".repeat(100), 200, 53);
+  assert.ok(Buffer.byteLength(output) <= 53);
+  assert.match(output, /\[TRUNCATED\]$/);
+  assert.ok(!output.includes("\uFFFD"));
 });

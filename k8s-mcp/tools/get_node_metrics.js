@@ -1,5 +1,6 @@
+import { makeApiClient } from "../lib/kube.js";
 import { z } from "zod";
-import { KubeConfig, Metrics } from "@kubernetes/client-node";
+import { CustomObjectsApi } from "@kubernetes/client-node";
 import { capText } from "../lib/limits.js";
 
 export const config = {
@@ -9,12 +10,11 @@ export const config = {
 };
 
 export async function handler({ name }) {
-  const kc = new KubeConfig(); kc.loadFromDefault();
-  const metrics = new Metrics(kc);
-  try {
-    const res = await metrics.getNodeMetrics(name);
-    return { content: [{ type: "text", text: capText(JSON.stringify(res, null, 2)) }] };
-  } catch (e) {
-    return { content: [{ type: "text", text: "Metrics not available: metrics-server may be missing or unreachable." }] };
-  }
+  const api = makeApiClient(CustomObjectsApi);
+  const metrics = await api.getClusterCustomObject({
+    group: "metrics.k8s.io", version: "v1beta1", plural: "nodes", name,
+  });
+  const { timestamp, window, usage } = metrics;
+  const result = { name: metrics.metadata?.name, timestamp, window, usage };
+  return { content: [{ type: "text", text: capText(JSON.stringify(result, null, 2)) }] };
 }

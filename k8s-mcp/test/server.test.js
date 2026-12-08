@@ -24,7 +24,7 @@ function request(method, params = {}) {
 
 before(async () => {
   child = spawn(process.execPath, [serverPath], {
-    env: { ...process.env, KUBECONFIG: "/nonexistent-for-tests" },
+    env: { ...process.env, KUBECONFIG: "", K8S_READONLY_ALLOW_DEFAULT_KUBECONFIG: "1" },
     stdio: ["pipe", "pipe", "ignore"],
   });
   readline.createInterface({ input: child.stdout }).on("line", (line) => {
@@ -78,4 +78,13 @@ test("server refuses to start without KUBECONFIG, so it never silently uses an a
   const r = spawnSync(process.execPath, [serverPath], { env, input: "", encoding: "utf8", timeout: 15000 });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /will not start without KUBECONFIG/);
+});
+
+test("server refuses an unreadable explicit kubeconfig even when default discovery is enabled", () => {
+  const result = spawnSync(process.execPath, [serverPath], {
+    env: { ...process.env, KUBECONFIG: "/nonexistent-for-tests", K8S_READONLY_ALLOW_DEFAULT_KUBECONFIG: "1" },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /one readable file/);
 });

@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { KubeConfig, CoreV1Api } from "@kubernetes/client-node";
-import { checkNamespace } from "../lib/kube.js";
+import { CoreV1Api } from "@kubernetes/client-node";
+import { checkNamespace, listPages, makeApiClient } from "../lib/kube.js";
 import { capText } from "../lib/limits.js";
 
 export const config = {
@@ -11,9 +11,8 @@ export const config = {
 
 export async function handler({ namespace, involvedObject }) {
   checkNamespace(namespace);
-  const kc = new KubeConfig(); kc.loadFromDefault();
-  const core = kc.makeApiClient(CoreV1Api);
-  const res = await core.listNamespacedEvent({ namespace });
+  const core = makeApiClient(CoreV1Api);
+  const res = await listPages(page => core.listNamespacedEvent({ namespace, ...page }));
   let items = res.items || [];
   if (involvedObject) items = items.filter(e => `${e.involvedObject?.kind}/${e.involvedObject?.name}`.includes(involvedObject));
   items.sort((a, b) => new Date(b.lastTimestamp || b.eventTime || 0) - new Date(a.lastTimestamp || a.eventTime || 0));

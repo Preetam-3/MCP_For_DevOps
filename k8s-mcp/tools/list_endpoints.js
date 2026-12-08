@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { KubeConfig, CoreV1Api } from "@kubernetes/client-node";
-import { checkNamespace } from "../lib/kube.js";
+import { CoreV1Api } from "@kubernetes/client-node";
+import { checkNamespace, listPages, makeApiClient } from "../lib/kube.js";
 import { capText } from "../lib/limits.js";
 
 export const config = {
@@ -11,9 +11,16 @@ export const config = {
 
 export async function handler({ namespace }) {
   checkNamespace(namespace);
-  const kc = new KubeConfig(); kc.loadFromDefault();
-  const core = kc.makeApiClient(CoreV1Api);
-  const res = await core.listNamespacedEndpoints({ namespace });
-  const items = res.items.map(e => ({ name: e.metadata?.name, subsets: e.subsets?.map(s => ({ addresses: s.addresses?.map(a => a.ip), ports: s.ports?.map(p => `${p.port}/${p.protocol}`) })) }));
+  const core = makeApiClient(CoreV1Api);
+  const res = await listPages(page => core.listNamespacedEndpoints({ namespace, ...page }));
+  const items = res.items.map(endpoint => ({
+    name: endpoint.metadata?.name,
+    readyAddressCount: (endpoint.subsets ?? []).reduce((count, subset) => count + (subset.addresses?.length ?? 0), 0),
+    subsets: endpoint.subsets?.map(subset => ({
+      addresses: (subset.addresses ?? []).map(address => address.ip),
+      notReadyAddressCount: subset.notReadyAddresses?.length ?? 0,
+      ports: subset.ports?.map(port => `${port.port}/${port.protocol}`),
+    })),
+  }));
   return { content: [{ type: "text", text: capText(JSON.stringify(items, null, 2)) }] };
 }

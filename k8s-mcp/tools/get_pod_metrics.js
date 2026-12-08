@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { KubeConfig, Metrics } from "@kubernetes/client-node";
-import { checkNamespace } from "../lib/kube.js";
+import { CustomObjectsApi } from "@kubernetes/client-node";
+import { checkNamespace, makeApiClient } from "../lib/kube.js";
 import { capText } from "../lib/limits.js";
 
 export const config = {
@@ -11,13 +11,11 @@ export const config = {
 
 export async function handler({ namespace, name }) {
   checkNamespace(namespace);
-  const kc = new KubeConfig(); kc.loadFromDefault();
-  const metrics = new Metrics(kc);
-  try {
-    const res = await metrics.getPodMetrics(namespace, name);
-    const pods = res.items || [];
-    return { content: [{ type: "text", text: capText(JSON.stringify(pods.map(p => ({ podName: p.metadata?.name, containers: p.containers?.map(c => ({ name: c.name, usage: c.usage })) })), null, 2)) }] };
-  } catch (e) {
-    return { content: [{ type: "text", text: "Metrics not available: metrics-server may be missing or unreachable. Ensure metrics-server is installed (e.g., `kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml`)." }] };
-  }
+  const api = makeApiClient(CustomObjectsApi);
+  const metrics = await api.getNamespacedCustomObject({
+    group: "metrics.k8s.io", version: "v1beta1", plural: "pods", name, namespace,
+  });
+  const { timestamp, window, containers } = metrics;
+  const result = { name: metrics.metadata?.name, timestamp, window, containers };
+  return { content: [{ type: "text", text: capText(JSON.stringify(result, null, 2)) }] };
 }
