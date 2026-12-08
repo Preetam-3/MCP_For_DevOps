@@ -1,14 +1,14 @@
 import { z } from "zod";
-import { KubeConfig, CoreV1Api } from "@kubernetes/client-node";
-import { checkNamespace } from "../lib/kube.js";
+import { CoreV1Api } from "@kubernetes/client-node";
+import { checkNamespace, makeApiClient } from "../lib/kube.js";
 import { capText } from "../lib/limits.js";
-import { sanitizeObject } from "../lib/redact.js";
+import { resourceIdentity, workloadSpec } from "../lib/redact.js";
 
 export const config = {
   name: "get_pod",
   annotations: {
     title: "Get pod",
-    description: "Read full detail of one pod (spec, status, conditions, events).",
+    description: "Read selected pod metadata, configuration and status.",
     readOnlyHint: true,
   },
   inputSchema: {
@@ -19,8 +19,7 @@ export const config = {
 
 export async function handler({ namespace, name }) {
   checkNamespace(namespace);
-  const kc = new KubeConfig(); kc.loadFromDefault();
-  const core = kc.makeApiClient(CoreV1Api);
+  const core = makeApiClient(CoreV1Api);
   const pod = await core.readNamespacedPod({ namespace, name });
-  return { content: [{ type: "text", text: capText(JSON.stringify(sanitizeObject(pod), null, 2)) }] };
+  return { content: [{ type: "text", text: capText(JSON.stringify({ metadata: resourceIdentity(pod.metadata), spec: workloadSpec(pod.spec), status: pod.status }, null, 2)) }] };
 }

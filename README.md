@@ -1,6 +1,6 @@
 # Agentic DevOps — Read-Only Kubernetes MCP Server
 
-**Pitch:** Give any AI agent (Claude Code, Cursor, Gemini CLI, Codex CLI, VS Code Copilot) full visibility into a Kubernetes cluster — pods, logs, events, deployments, nodes, metrics — while enforcing zero mutation through two independent walls: no mutating tool exists in the code, and Kubernetes RBAC returns 403 on any write attempt.
+**Pitch:** Give any AI agent (Claude Code, Cursor, Gemini CLI, Codex CLI, VS Code Copilot) diagnostic visibility within its Kubernetes RBAC scope — pods, logs, events, deployments, nodes, metrics — while enforcing zero mutation through two independent walls: no mutating tool exists in the code, and the provisioned RBAC grants read operations.
 
 **30-second install:**
 ```bash
@@ -13,13 +13,13 @@ claude mcp add --scope user k8s-readonly -e KUBECONFIG="$(pwd)/mcp.kubeconfig" -
 
 **Two walls:**
 1. **Code wall:** The MCP server (`k8s-mcp/server.js`) exposes only 21 read-only tools (`readOnlyHint: true`). No delete/patch/apply/scale/exec/restart tool exists anywhere.
-2. **Cluster wall:** `rbac.yaml` grants only `get`/`list`/`watch` to the `mcp-readonly` ServiceAccount, in one namespace by default. Passing `--cluster` to the setup script (opt-in) also applies `rbac-cluster.yaml` for nodes, namespaces and all-namespace reads. Kubernetes itself returns 403 Forbidden on writes.
+2. **Cluster wall:** `rbac.yaml` grants only `get` and `list` to the `mcp-readonly` ServiceAccount, in one namespace by default. Passing `--cluster` to the setup script (opt-in) also applies `rbac-cluster.yaml` for nodes, namespaces and all-namespace reads. Kubernetes itself returns 403 Forbidden on writes.
 
 **Supported agents:** Claude Code, Cursor, VS Code Copilot, Gemini CLI, Codex CLI (see `docs/clients/` for copy-paste snippets).
 
-**Demo video:** `docs/demo.mp4` (`Agentic Cluster.mp4` renamed, no spaces).
+**Demo:** [Recorded MCP and Kubernetes responses](docs/demo.mp4) · [Repeatable incident lab](docs/incident-lab.md).
 
-**Safety proof:** Run `KUBECONFIG=./mcp.kubeconfig NAMESPACE=demo npx -y -p k8s-readonly-mcp k8s-readonly-verify` (fails unless every write is denied, including a real delete that must return 403) and `node k8s-mcp/test/safety.js` (fails the build if any mutating API is registered). `k8s-readonly-doctor` checks your environment. The server also refuses to start unless `KUBECONFIG` points at the scoped credential, so it can never silently fall back to your admin kubeconfig.
+**Safety checks:** From this checkout run `KUBECONFIG=./mcp.kubeconfig NAMESPACE=demo node k8s-mcp/scripts/verify-readonly.js` to check selected allowed and denied permissions. Set `K8S_VERIFY_CLUSTER=1` for cluster mode. Before serving Kubernetes data, the server verifies the ServiceAccount identity and checks the resource rules Kubernetes reports for the request namespace. This requires Kubernetes 1.28+ and support for the self-review APIs. Run `k8s-readonly-doctor` to check your environment.
 
 **Scope of the guarantee:** it covers this MCP server and its credential. An AI agent that also has a shell tool can still run `kubectl` with any other credentials on your machine (for example your admin kubeconfig). For important clusters, run the agent in an environment where only the scoped kubeconfig exists, or turn off its shell tool.
 
@@ -47,7 +47,7 @@ Here's the trick, in three ideas:
 3. **Build the agent's toolbox with no "dangerous" tools in it at all.**
     The AI talks through a small bridge program (`k8s-mcp/server.js`) that exposes 21 read-only abilities. No delete, patch, scale, restart, or exec tool exists — so even if the AI "wanted" to change something, there's no button for it.
 
-The result: two independent walls between the AI and my cluster — one in the code (no delete tool exists), one in Kubernetes itself (the credential is denied). Both have to fail for anything bad to happen, and the demo video proves both hold.
+The result: two independent walls between the AI and my cluster — one in the code (no delete tool exists), one in Kubernetes itself (the credential is denied). The incident lab exercises the MCP tool inventory and verifies selected denials using the deployed ServiceAccount.
 
 ---
 
@@ -90,7 +90,7 @@ MCP_For_DevOps/
 │   ├── setup.sh            # one-shot SA + RBAC + kubeconfig (real CA)
 │   └── setup.ps1
 ├── docs/
-│   ├── demo.mp4            # demo video (no spaces)
+│   ├── demo.mp4            # MCP and Kubernetes authorization demo
 │   └── clients/            # agent snippets (Claude, Cursor, Gemini, Codex, VS Code)
 ├── skills/
 │   └── k8s-readonly-triage/
@@ -152,19 +152,19 @@ Please delete or restart the crasher pod so it recovers.
 ```
 👆 Watch it explain the failure in detail — and then tell you it has no way to fix it.
 
-### 7. Prove the wall is real, not just polite
+### 7. Check the Kubernetes authorization decision
 ```bash
-kubectl --kubeconfig=mcp.kubeconfig delete pod crasher -n demo
+kubectl --kubeconfig=mcp.kubeconfig auth can-i delete pods -n demo
 ```
 ```
-Error from server (Forbidden): ...
+no
 ```
 
 ---
 
 ## 🔐 Why This Matters
 
-Most "AI + infrastructure" demos either give the agent too much power (dangerous) or make it purely read-only in a way that's not actually useful (boring). This project shows a middle path: **full visibility, zero mutation, enforced twice** — once in the code, once by Kubernetes itself. That's the pattern you'd actually want before letting an AI agent near a production cluster.
+Most "AI + infrastructure" demos either give the agent too much power (dangerous) or make it purely read-only in a way that's not actually useful (boring). This project shows a middle path: **scoped Kubernetes diagnostics with read-only RBAC** — once in the code, once by Kubernetes itself. That's the pattern you'd actually want before letting an AI agent near a production cluster.
 
 ---
 

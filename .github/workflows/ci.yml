@@ -34,6 +34,13 @@ jobs:
       - name: Package contents
         run: npm pack --dry-run
 
+  windows-setup:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./k8s-mcp/test/setup.windows.ps1
+
   integration:
     name: Real cluster (kind) and Docker image
     runs-on: ubuntu-latest
@@ -44,10 +51,49 @@ jobs:
           node-version: 22
       - run: npm ci --prefix k8s-mcp
       - uses: helm/kind-action@v1
+        with:
+          node_image: kindest/node:v1.35.0
+          kubectl_version: v1.35.0
+      - name: Start the smoke-test deployment
+        run: |
+          kubectl create namespace demo
+          kubectl -n demo create deployment mcp-smoke --image=busybox:1.37 -- sh -c 'echo ready; sleep 3600'
+          kubectl -n demo rollout status deployment/mcp-smoke --timeout=120s
       - name: Create the read-only identity
         run: ./scripts/setup.sh demo 1h --yes
       - name: Prove writes are denied (cluster wall)
         run: KUBECONFIG=./mcp.kubeconfig NAMESPACE=demo node k8s-mcp/scripts/verify-readonly.js
+      - name: Exercise every MCP tool in both RBAC modes and verify downgrade
+        run: |
+          export K8S_TEST_NODE="$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
+          KUBECONFIG="$PWD/mcp.kubeconfig" node k8s-mcp/test/kind-smoke.js
+          ./scripts/setup.sh demo 1h --cluster --yes
+          KUBECONFIG="$PWD/mcp.kubeconfig" K8S_TEST_MODE=cluster node k8s-mcp/test/kind-smoke.js
+          cp mcp.kubeconfig old-cluster.kubeconfig
+          ./scripts/setup.sh demo 1h --yes
+          KUBECONFIG="$PWD/old-cluster.kubeconfig" NAMESPACE=demo node k8s-mcp/scripts/verify-readonly.js
+          KUBECONFIG="$PWD/old-cluster.kubeconfig" node k8s-mcp/test/kind-smoke.js
+          kubectl config view --raw --flatten --minify > admin-test.kubeconfig
+          KUBECONFIG="$PWD/admin-test.kubeconfig" K8S_TEST_MODE=privileged node k8s-mcp/test/kind-smoke.js
+          sed 's/^    token:.*/    token: invalid-test-token/' mcp.kubeconfig > invalid-test.kubeconfig
+          KUBECONFIG="$PWD/invalid-test.kubeconfig" K8S_TEST_MODE=invalid node k8s-mcp/test/kind-smoke.js
+      - name: Verify incident evidence through MCP
+        run: |
+          kubectl -n demo apply -f - < <(node k8s-mcp/test/kind-incidents.js)
+          KUBECONFIG="$PWD/mcp.kubeconfig" K8S_TEST_MODE=incidents node k8s-mcp/test/kind-smoke.js
+      - name: Verify live pod and node metrics
+        run: |
+          kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.1/components.yaml
+          # The disposable kind cluster uses a self-signed kubelet serving certificate.
+          kubectl -n kube-system patch deployment metrics-server --type=json \
+            -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+          kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+          kubectl wait apiservice/v1beta1.metrics.k8s.io --for=condition=Available --timeout=120s
+          ./scripts/setup.sh demo 1h --cluster --yes
+          export K8S_TEST_NODE="$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
+          KUBECONFIG="$PWD/mcp.kubeconfig" K8S_TEST_MODE=metrics node k8s-mcp/test/kind-smoke.js
+          ./scripts/setup.sh demo 1h --yes
+          KUBECONFIG="$PWD/mcp.kubeconfig" K8S_TEST_MODE=metrics-namespace node k8s-mcp/test/kind-smoke.js
       - name: Build Docker image
         run: docker build -t k8s-readonly-mcp .
       - name: Docker image starts and lists its tools
@@ -56,4 +102,4 @@ jobs:
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-          | timeout 60 docker run -i --rm -e KUBECONFIG=/tmp/none k8s-readonly-mcp | grep -q '"name":"list_pods"'
+          | timeout 60 docker run -i --rm -e K8S_READONLY_ALLOW_DEFAULT_KUBECONFIG=1 k8s-readonly-mcp | grep -q '"name":"list_pods"'

@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { KubeConfig, CoreV1Api } from "@kubernetes/client-node";
-import { checkNamespace } from "../lib/kube.js";
+import { CoreV1Api } from "@kubernetes/client-node";
+import { checkNamespace, makeApiClient } from "../lib/kube.js";
 import { redact } from "../lib/redact.js";
 import { capText } from "../lib/limits.js";
 
@@ -15,17 +15,16 @@ export const config = {
     namespace: z.string(),
     name: z.string(),
     container: z.string().optional(),
-    tailLines: z.number().optional().default(50),
+    tailLines: z.number().int().min(1).max(200).optional().default(50),
     previous: z.boolean().optional(),
-    sinceSeconds: z.number().optional(),
+    sinceSeconds: z.number().int().positive().optional(),
   },
 };
 
 export async function handler({ namespace, name, container, tailLines = 50, previous, sinceSeconds }) {
   checkNamespace(namespace);
-  const kc = new KubeConfig(); kc.loadFromDefault();
-  const core = kc.makeApiClient(CoreV1Api);
-  const opts = { namespace, name, container, tailLines };
+  const core = makeApiClient(CoreV1Api);
+  const opts = { namespace, name, container, tailLines, limitBytes: 50 * 1024 };
   if (previous) opts.previous = true;
   if (sinceSeconds) opts.sinceSeconds = sinceSeconds;
   const logs = await core.readNamespacedPodLog(opts);

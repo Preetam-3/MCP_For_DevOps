@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { CoreV1Api } from "@kubernetes/client-node";
-import { KubeConfig } from "@kubernetes/client-node";
-import { checkNamespace } from "../lib/kube.js";
+import { checkNamespace, listPages, makeApiClient } from "../lib/kube.js";
 import { redact } from "../lib/redact.js";
 import { capText } from "../lib/limits.js";
 import { podStatus, readyCount } from "../lib/pod-status.js";
@@ -21,10 +20,8 @@ export const config = {
 
 export async function handler({ namespace, labelSelector }) {
   checkNamespace(namespace);
-  const kc = new KubeConfig();
-  kc.loadFromDefault();
-  const core = kc.makeApiClient(CoreV1Api);
-  const res = await core.listNamespacedPod({ namespace, labelSelector });
+  const core = makeApiClient(CoreV1Api);
+  const res = await listPages(page => core.listNamespacedPod({ namespace, labelSelector, ...page }));
   const pods = res.items.map((p) => ({
     name: p.metadata?.name,
     namespace: p.metadata?.namespace,

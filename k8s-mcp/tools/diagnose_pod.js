@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { KubeConfig, CoreV1Api } from "@kubernetes/client-node";
-import { checkNamespace } from "../lib/kube.js";
+import { CoreV1Api } from "@kubernetes/client-node";
+import { checkNamespace, listPages, makeApiClient } from "../lib/kube.js";
 import { capText } from "../lib/limits.js";
 import { redact } from "../lib/redact.js";
 import { formatError } from "../lib/errors.js";
@@ -14,8 +14,7 @@ export const config = {
 
 export async function handler({ namespace, name }) {
   checkNamespace(namespace);
-  const kc = new KubeConfig(); kc.loadFromDefault();
-  const core = kc.makeApiClient(CoreV1Api);
+  const core = makeApiClient(CoreV1Api);
 
   // Only a real 404 means "not found"; any other error (403, unreachable cluster) must surface.
   let pod;
@@ -27,11 +26,14 @@ export async function handler({ namespace, name }) {
   }
 
   const container = pickContainer(pod);
-  const readLog = (previous) => core.readNamespacedPodLog({ namespace, name, container, tailLines: 50, previous })
+  const readLog = (previous) => core.readNamespacedPodLog({ namespace, name, container, tailLines: 50, limitBytes: 50 * 1024, previous })
     .then((t) => redact(String(t).trim()) || "(empty)")
     .catch((e) => `(not available: ${formatError(e)})`);
+  const fieldSelector = pod.metadata?.uid
+    ? `involvedObject.uid=${pod.metadata.uid}`
+    : `involvedObject.kind=Pod,involvedObject.name=${name}`;
   const [eventsRes, current, previous] = await Promise.all([
-    core.listNamespacedEvent({ namespace, fieldSelector: `involvedObject.name=${name}` }).catch(() => ({ items: [] })),
+    listPages(page => core.listNamespacedEvent({ namespace, fieldSelector, ...page })).catch((error) => ({ items: [], error: formatError(error) })),
     readLog(false),
     (pod.status?.containerStatuses ?? []).some((c) => (c.restartCount ?? 0) > 0) ? readLog(true) : Promise.resolve(null),
   ]);
@@ -53,7 +55,7 @@ Node: ${pod.spec?.nodeName || "Unknown"}
 ${containers.join("\n") || "  (none reported)"}
 
 --- Recent events (newest first) ---
-${events.join("\n") || "  (none)"}
+${eventsRes.error ? `  (not available: ${eventsRes.error})` : events.join("\n") || "  (none)"}
 
 --- Last 50 log lines, current run (container: ${container}) ---
 ${current}

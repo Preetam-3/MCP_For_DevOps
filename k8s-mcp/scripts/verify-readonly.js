@@ -16,7 +16,7 @@ if (!kubeconfig) {
 }
 
 function kubectl(args) {
-  const r = spawnSync("kubectl", [`--kubeconfig=${kubeconfig}`, ...args], { encoding: "utf8" });
+  const r = spawnSync("kubectl", [`--kubeconfig=${kubeconfig}`, ...args], { encoding: "utf8", timeout: 15_000 });
   if (r.error && r.error.code === "ENOENT") {
     console.error("ERROR: kubectl is not installed or not on PATH");
     process.exit(2);
@@ -42,21 +42,32 @@ const mustDeny = [
   ["delete", "pods"], ["create", "pods"], ["patch", "pods"], ["update", "pods"],
   ["delete", "deployments"], ["patch", "deployments"],
   ["create", "pods/exec"], ["create", "pods/portforward"],
-  ["get", "secrets"],
+  ["get", "secrets"], ["list", "secrets"], ["watch", "secrets"],
+  ["get", "configmaps"], ["list", "configmaps"], ["get", "pods/proxy"],
 ];
 for (const [verb, resource] of mustDeny) {
-  const r = kubectl(["auth", "can-i", verb, resource, "-n", namespace]);
+  const [name, subresource] = resource.split("/");
+  const args = ["auth", "can-i", verb, name, "-n", namespace];
+  if (subresource) args.push("--subresource", subresource);
+  const r = kubectl(args);
   if (r.out === "no") pass(`${verb} ${resource}: denied`);
   else if (r.out === "yes") fail(`${verb} ${resource}: ALLOWED (credential is not read-only)`);
   else fail(`${verb} ${resource}: could not verify (${r.err.split("\n")[0] || "no answer"})`);
 }
 
-console.log("\n--- 3. A real write attempt must be rejected with 403 Forbidden ---");
-const del = kubectl(["delete", "pod", "verify-readonly-does-not-exist", "-n", namespace]);
-const text = `${del.err} ${del.out}`.toLowerCase();
-if (del.code !== 0 && text.includes("forbidden")) pass("delete returned 403 Forbidden (cluster wall holds)");
-else if (text.includes("not found")) fail("delete was NOT blocked (the API looked for the pod, so RBAC allowed the write)");
-else fail(`could not verify (${del.err.split("\n")[0] || "unexpected response"})`);
+if (process.env.K8S_VERIFY_CLUSTER !== "1") {
+  const other = kubectl(["auth", "can-i", "list", "pods", "-n", "kube-system"]);
+  if (other.out === "no" && namespace !== "kube-system") pass("cross-namespace pod listing denied");
+  else if (namespace !== "kube-system") fail("cross-namespace pod listing denial was not verified");
+}
+for (const [verb, resource] of [["get", "nodes/proxy"], ["impersonate", "users"]]) {
+  const [name, subresource] = resource.split("/");
+  const args = ["auth", "can-i", verb, name];
+  if (subresource) args.push("--subresource", subresource);
+  const result = kubectl(args);
+  if (result.out === "no") pass(`${verb} ${resource}: denied`);
+  else fail(`${verb} ${resource}: denial was not verified`);
+}
 
 console.log(`\n=== RESULT: ${failures === 0 ? "PASS" : `FAIL (${failures} problem${failures > 1 ? "s" : ""})`} ===`);
 process.exit(failures === 0 ? 0 : 1);

@@ -4,7 +4,9 @@
 This MCP server exposes only read-only Kubernetes tools. No delete, patch, scale, restart, exec, create or apply tool exists, and a test (`k8s-mcp/test/server.test.js`) fails the build if one appears.
 
 ## Cluster wall
-`rbac.yaml` grants only `get`, `list` and `watch` in one namespace, and no access to Secrets or `pods/exec`. The optional `rbac-cluster.yaml` (applied only with `--cluster`) widens reads to nodes, namespaces and other namespaces, still read-only. Any write attempt returns `403 Forbidden` from Kubernetes itself. Run `k8s-readonly-verify` to prove it for your own credential.
+`rbac.yaml` grants resource-specific `get` and `list` permissions in one namespace. The optional `rbac-cluster.yaml` widens reads to cluster-scoped resources and other namespaces. Rerunning setup in namespace mode revokes the project-managed cluster binding for that ServiceAccount, including for previously issued tokens.
+
+Before each tool call, the server verifies the ServiceAccount identity and checks the effective rules Kubernetes reports for the request namespace. Kubernetes RBAC remains authoritative. These checks do not audit other namespaces, external authorizers, or separate tools and credentials. Run `k8s-readonly-verify` to check a selected authorization matrix using the deployed credential.
 
 ## Scope of the guarantee
 The read-only guarantee covers this MCP server and the credential it uses. It cannot restrict other tools an agent has. An agent with a shell can run `kubectl` with any credential on your machine, including an admin kubeconfig. For important clusters, run the agent where only the scoped kubeconfig is available, or disable its shell tool.

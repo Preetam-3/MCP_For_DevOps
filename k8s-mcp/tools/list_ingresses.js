@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { KubeConfig, NetworkingV1Api } from "@kubernetes/client-node";
-import { checkNamespace } from "../lib/kube.js";
+import { NetworkingV1Api } from "@kubernetes/client-node";
+import { checkNamespace, listPages, makeApiClient } from "../lib/kube.js";
 import { capText } from "../lib/limits.js";
 
 export const config = {
@@ -11,9 +11,8 @@ export const config = {
 
 export async function handler({ namespace }) {
   checkNamespace(namespace);
-  const kc = new KubeConfig(); kc.loadFromDefault();
-  const net = kc.makeApiClient(NetworkingV1Api);
-  const res = await net.listNamespacedIngress({ namespace });
+  const net = makeApiClient(NetworkingV1Api);
+  const res = await listPages(page => net.listNamespacedIngress({ namespace, ...page }));
   const items = res.items.map(i => ({ name: i.metadata?.name, class: i.spec?.ingressClassName, hosts: i.spec?.rules?.map(r => r.host) }));
   return { content: [{ type: "text", text: capText(JSON.stringify(items, null, 2)) }] };
 }

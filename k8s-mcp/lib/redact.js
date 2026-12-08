@@ -8,6 +8,8 @@ const SECRET_PATTERNS = [
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "***REDACTED***"], // AWS access key id
   [/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "***REDACTED***"], // GitHub tokens
   [/\bsk-[A-Za-z0-9_-]{16,}\b/g, "***REDACTED***"], // API keys of the sk-... form
+  [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1***REDACTED***@"],
+  [/((?:--)(?:password|passwd|token|secret|api[_-]?key)\s+)(?:"[^"]*"|'[^']*'|[^\s]+)/gi, "$1***REDACTED***"],
   // key=value, key: value and "key":"value" forms; the key stays, the value goes
   [/((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization)["']?\s*[:=]\s*["']?)[^\s"',;&}]+/gi, "$1***REDACTED***"],
 ];
@@ -28,20 +30,20 @@ export function redact(text) {
   return redactStructured(text).replace(OPAQUE_STRING[0], OPAQUE_STRING[1]);
 }
 
-const SECRET_NAME = /pass(word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth/i;
-const LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration";
+// Keep diagnostic fields while excluding workload-supplied configuration values.
+export function workloadSpec(spec) {
+  if (!spec) return undefined;
+  const containers = (items) => items?.map(({ name, image, resources, env }) => ({
+    name, image, resources, env: env?.map(({ name }) => ({ name })),
+  }));
+  return {
+    nodeName: spec.nodeName, serviceAccountName: spec.serviceAccountName,
+    restartPolicy: spec.restartPolicy, schedulerName: spec.schedulerName,
+    containers: containers(spec.containers), initContainers: containers(spec.initContainers),
+  };
+}
 
-// Cleans Kubernetes objects before they are shown: masks secret-looking env values,
-// drops the noisy managedFields and the last-applied copy of the whole manifest.
-export function sanitizeObject(value) {
-  if (Array.isArray(value)) return value.map(sanitizeObject);
-  if (!value || typeof value !== "object") return value;
-  const out = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (k === "managedFields") continue;
-    if (k === LAST_APPLIED) { out[k] = "[omitted by k8s-readonly-mcp]"; continue; }
-    out[k] = sanitizeObject(v);
-  }
-  if (typeof out.name === "string" && typeof out.value === "string" && SECRET_NAME.test(out.name)) out.value = "***REDACTED***";
-  return out;
+export function resourceIdentity(metadata) {
+  const { name, namespace, uid, creationTimestamp, generation } = metadata ?? {};
+  return { name, namespace, uid, creationTimestamp, generation };
 }
