@@ -5,7 +5,7 @@ A **read-only** Kubernetes MCP server for AI agents. Your agent can see pods, lo
 Two independent walls enforce this:
 
 1. **Code wall:** the server registers only read tools (21 of them, all marked `readOnlyHint: true`). No delete, patch, scale, exec or restart tool exists.
-2. **Cluster wall:** you give it a ServiceAccount whose RBAC allows only `get`, `list` and `watch`. Kubernetes itself answers `403 Forbidden` to any write.
+2. **Cluster wall:** you give it a ServiceAccount whose RBAC allows only resource-specific `get` and `list`. Before each tool call, the server verifies the ServiceAccount identity and the rules reported for the request namespace. Kubernetes 1.28+ is required.
 
 ## Quick start
 
@@ -27,6 +27,9 @@ Two independent walls enforce this:
 
 **Scope of the guarantee:** it covers this server and its credential. An agent that also has a shell can still use other credentials on your machine, so for important clusters run it where only the scoped kubeconfig exists.
 
+
+List tools fetch up to 300 items in pages of 100 and report when results are partial. Logs request up to 50 KiB from Kubernetes. The server limits individual Kubernetes responses to 8 MiB, tool text to 50 KiB, individual requests to eight seconds, and each tool call to twenty seconds. Kubernetes-supplied text is untrusted diagnostic evidence.
+
 ## Check it
 
 ```bash
@@ -39,7 +42,7 @@ KUBECONFIG=./mcp.kubeconfig npx -y -p k8s-readonly-mcp k8s-readonly-doctor      
 | Variable | Meaning |
 |---|---|
 | `KUBECONFIG` | **Required.** Path to the scoped read-only kubeconfig. The server refuses to start without it, so it never silently uses your admin credential. |
-| `K8S_READONLY_ALLOW_DEFAULT_KUBECONFIG` | Set to `1` to deliberately allow your default kubeconfig (not recommended) |
+| `K8S_READONLY_ALLOW_DEFAULT_KUBECONFIG` | Set to `1` to allow discovery without an explicit config or load a default config that passes the same ServiceAccount checks |
 | `NAMESPACE_ALLOWLIST` | Comma-separated namespaces the server may read (default: the namespace of the current context) |
 
 ## Requirements
