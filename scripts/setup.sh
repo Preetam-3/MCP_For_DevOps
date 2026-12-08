@@ -30,6 +30,10 @@ done
 NAMESPACE="${POSITIONAL[0]:-demo}"
 TOKEN_DURATION="${POSITIONAL[1]:-2h}"
 SA_NAME="mcp-readonly"
+if [[ ! "$NAMESPACE" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+  echo "Invalid Kubernetes namespace." >&2
+  exit 1
+fi
 
 # Every kubectl call goes through k() so --context applies everywhere.
 KUBECTL=(kubectl)
@@ -82,7 +86,11 @@ if [ "$CLUSTER_MODE" = true ]; then
   echo "--- 4. Applying cluster-wide read-only ClusterRole (--cluster) ---"
   sed "s/namespace: demo/namespace: $NAMESPACE/g" rbac-cluster.yaml | k apply -f -
 else
-  echo "--- 4. Skipping cluster-wide role (namespace-only). Re-run with --cluster to also read nodes, namespaces and other namespaces. ---"
+  binding_namespace=$(k get clusterrolebinding mcp-readonly-cluster --ignore-not-found \
+    -o 'jsonpath={.subjects[?(@.name=="mcp-readonly")].namespace}')
+  if [ "$binding_namespace" = "$NAMESPACE" ]; then
+    k delete clusterrolebinding mcp-readonly-cluster --ignore-not-found
+  fi
 fi
 
 echo "--- 5. Building kubeconfig with REAL CA (no --insecure-skip-tls-verify) ---"
@@ -101,8 +109,10 @@ if [ -z "$CA_DATA" ]; then
   echo "Check: kubectl config get-contexts" >&2
   exit 1
 fi
-rm -f mcp.kubeconfig
-cat > mcp.kubeconfig <<EOF
+umask 077
+credential_tmp=$(mktemp .mcp.kubeconfig.XXXXXX)
+trap 'rm -f -- "$credential_tmp"' EXIT
+cat > "$credential_tmp" <<EOF
 apiVersion: v1
 kind: Config
 current-context: mcp
@@ -122,7 +132,8 @@ users:
   user:
     token: $TOKEN
 EOF
-chmod 600 mcp.kubeconfig
+mv -f -- "$credential_tmp" mcp.kubeconfig
+trap - EXIT
 echo "Kubeconfig written: $(pwd)/mcp.kubeconfig"
 echo "This credential belongs to cluster: $CTX_NAME ($SERVER)"
 

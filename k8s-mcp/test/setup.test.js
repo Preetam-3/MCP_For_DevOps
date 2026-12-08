@@ -25,6 +25,7 @@ case "\${args[*]}" in
   "config view --minify -o jsonpath={.clusters[0].cluster.server}") printf "https://127.0.0.1:39977" ;;
   "config view --minify --raw -o jsonpath={.clusters[0].cluster.certificate-authority-data}") printf "Q0E=" ;;
   create\\ token*) echo fake.token.value ;;
+  get\\ clusterrolebinding*) printf "%s" "\${FAKE_BINDING_NAMESPACE:-}" ;;
   apply*) echo "APPLY: $(grep -E '^kind:' | tr '\\n' ' ')" >> "${log}"; echo applied ;;
   create\\ namespace*) echo "kind: Namespace" ;;
 esac
@@ -33,9 +34,9 @@ esac
   return { root, log };
 }
 
-function run(root, args) {
+function run(root, args, extraEnv = {}) {
   return spawnSync("bash", [join(root, "scripts", "setup.sh"), ...args], {
-    env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}` },
+    env: { ...process.env, ...extraEnv, PATH: `${join(root, "bin")}:${process.env.PATH}` },
     input: "", encoding: "utf8", timeout: 20000,
   });
 }
@@ -80,4 +81,13 @@ test("setup.sh --context passes the chosen context to every kubectl call", { ski
   const calls = readFileSync(log, "utf8").split("\n").filter((l) => l && !l.startsWith("APPLY:"));
   assert.ok(calls.length >= 6);
   for (const c of calls) assert.ok(c.startsWith("--context prod-ctx "), `kubectl call without the chosen context: ${c}`);
+});
+
+test("namespace mode revokes only the cluster binding for its own identity", { skip }, () => {
+  const own = sandbox();
+  assert.equal(run(own.root, ["demo", "--yes"], { FAKE_BINDING_NAMESPACE: "demo" }).status, 0);
+  assert.match(readFileSync(own.log, "utf8"), /delete clusterrolebinding mcp-readonly-cluster/);
+  const other = sandbox();
+  assert.equal(run(other.root, ["demo", "--yes"], { FAKE_BINDING_NAMESPACE: "other" }).status, 0);
+  assert.doesNotMatch(readFileSync(other.log, "utf8"), /delete clusterrolebinding/);
 });
